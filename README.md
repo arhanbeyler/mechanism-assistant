@@ -107,7 +107,9 @@ flowchart LR
 
 * **LLM:** It only fills a JSON schema (strict output, two stages: a router picks the module, then a short
   module-specific extractor fills its fields). Missing values are reported, never guessed. A regex backstop
-  catches input angles and speeds the model misses, a force written in N / kN that the model took for a mass, and a worm's output torque the model dropped. The evaluation set is `tools/llm_eval.py` (122/122, incl. 15
+  catches input angles and speeds the model misses, a force written in N / kN that the model took for a mass, and a worm's output torque the model dropped. **Nothing stated is dropped silently:** every number of the
+  sentence must end up in the design, otherwise ("at most 60 mm wide", "M8", "20000 hours") it is listed as not taken into
+  account in front of the result. The evaluation set is `tools/llm_eval.py` (122/122, incl. 15
   edits of an existing design).
 * **Edits:** once a design is on screen, "make the crank 40 mm", "use aluminium" or "krankı 5 mm uzat" change it.
   The LLM lists the changes; every amount must appear in the message, so "a bit longer" gets a question, not a guess.
@@ -117,6 +119,13 @@ flowchart LR
   new tabs.
 
 ## Modules
+
+Several modules in one sentence become a **drive train** ("0.75 kW 1400 rpm motor, the drum turns at 60 rpm, use a gearbox
+and a chain"): the total ratio is split over the stages (reported), torque and speed are handed on from stage to stage, and
+Fusion turns all stages together at their own speeds. **Alternatives** ("a chain or a helical gear pair?") are designed for
+the same request and ranked: those that pass first, then the smaller one.
+
+![drive train: two-stage gearbox, chain, coupling](docs/img/drive_train.png)
 
 #### Linkages
 
@@ -237,7 +246,7 @@ More findings are in [ROADMAP.md](ROADMAP.md).
 
 ## Setup (Windows)
 
-1. **Ollama** with the model: `ollama pull qwen3.5:9b`. The model runs 100% on a 12 GB GPU at about 4–6 s per
+1. **Ollama** with the model: `ollama pull qwen3.5:9b`. The model runs 100% on a 12 GB GPU at about 2 s per
    request. Any OpenAI-compatible server works, for example LM Studio (change `BASE_URL` in `llm_extract.py`).
 2. **Python 3.11+** for tests and local FEA: `pip install numpy scipy gmsh scikit-fem meshio pytest`.
    The engines themselves use only the standard library, because Fusion's embedded Python has no NumPy.
@@ -250,13 +259,21 @@ More findings are in [ROADMAP.md](ROADMAP.md).
 4. For the **FEA button**, write the path of the Python from step 2 into a file named `.local_python` in the
    repository root.
 
+5. **Optional, for AI assistants:** `mcp_server.py` offers the engines as MCP tools (`list_modules`, `describe_module`,
+   `design`, `draw_in_fusion`). A stronger model can then plan a machine and talk it through, while every number still comes
+   from the engines. It needs only Python; no local LLM and no cloud service. For Claude Code:
+   ```bat
+   claude mcp add mechanism-assistant -- python "<repo>\mcp_server.py"
+   ```
+   `draw_in_fusion` needs Fusion open with the add-in and an (empty) `.bridge_enabled` file in the repository root.
+
 ## Usage
 
 * **In Fusion:** Use the *Mechanism Assistant* panel. Type a sentence or pick a type and use the sliders, then
   press *Draw in Fusion*, *1 turn* / *Loop* and *FEA*.
 * **Terminal:** `python main.py "30 mm crank, 60° swing, 5 kg at the tip, PETG"` writes `output/mechanism.json`
   (the *FourBar* script in `fusion_scripts/` draws it).
-* **Tests:** `python -m pytest`. This runs 398 tests on formulas, simulation, sizing, FEA and geometry.
+* **Tests:** `python -m pytest`. This runs 426 tests on formulas, simulation, sizing, FEA and geometry.
 * **LLM evaluation:** `python tools/llm_eval.py` (requires Ollama running).
 * **Fusion smoke test:** `python tools/fusion_smoke.py` builds every module's default design in Fusion through the add-in's bridge (36/36 build); create an empty `.bridge_enabled` file in the repository root first and restart the add-in.
 
@@ -267,6 +284,8 @@ Idea and direction: Arhan Beyler. Code written together with Claude (Anthropic) 
 ```
 pipeline.py          sentence/params → spec → module engine → checks → Fusion dict (MODULES = slider definitions)
 llm_extract.py       two-stage LLM (router + per-module JSON-schema extractors)
+mcp_server.py        the engines as MCP tools for AI assistants
+drivetrain.py        several stages in one power path, outside sizes for comparisons
 kinematics.py        four-bar synthesis (Q = 1, quick-return), simulation, measurement
 function_gen.py      Freudenstein function generator (limited-input four-bar)
 strength.py          link, pin and shaft sizing; hub compliance; K_t; deflection
@@ -298,9 +317,12 @@ tools/               hub-compliance calibration, LLM evaluation, Fusion smoke te
   linkages move with Fusion joints.
 * The FEA covers the most loaded link as a cantilever with its hub. It is not a full-assembly contact analysis.
 * The development bridge (127.0.0.1, token-protected) executes Python inside Fusion. It is off by default and
-  starts only when an empty file `.bridge_enabled` exists in the repository root (needed for the tools below).
+  starts only when a file `.bridge_enabled` exists in the repository root (needed for the tools and for `draw_in_fusion`); a
+  number written in it replaces the port 8765.
+* A drive train is drawn as stages side by side. The shafts between them and a common frame are not designed.
+* Comparisons cover the checks and the outside size, not cost, noise or lubrication.
 
-Planned next (after v1.0): see [ROADMAP.md](ROADMAP.md): print-in-place pins after a physical print, a demo video, the folding platform.
+Planned next (after v1.1): see [ROADMAP.md](ROADMAP.md): print-in-place pins after a physical print, a demo video, the folding platform.
 
 ## License
 

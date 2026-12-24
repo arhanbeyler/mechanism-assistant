@@ -36,6 +36,7 @@ deterministic Python engines size and verify the design; a Fusion 360 add-in dra
 ## Fusion API pitfalls (learned)
 - Create the grounded Ground occurrence first; create occurrences at their final transform (setting it later is unreliable).
 - Fusion orders a 3-point arc's ends itself (pick the end near the point); don't average atan2 angles across ±180°.
+- Right after a build an occurrence's `boundingBox` is still empty (0): use its bodies'. `isGrounded` is refused inside a sub-component.
 - Temporary BRep `volume` can raise on an empty result: wrap it. `setSymmetricExtent(d, True)` means d in total.
 - A thread's location must be set at creation; occurrence bodies are proxies (use the component's bodies for local geometry).
 - A sweep path that jumps at its start fails with "body would intersect itself". Joint limits and motion-link senses:

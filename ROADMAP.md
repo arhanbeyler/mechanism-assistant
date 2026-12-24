@@ -11,6 +11,13 @@ Deterministic engines compute the numbers, an independent simulation verifies th
 Sentence → LLM (Ollama, local) → engines + checks → Fusion 360
 ```
 
+## v1.1 (2026-12-24)
+- [x] **R1. Nothing stated is dropped silently.** Every number of the sentence must match a value of the design (directly, by a unit factor, or as the ratio of two stated numbers), without the LLM; the rest is reported in front ("at most 60 mm": a 148 mm gear pair used to read "all checks passed"). No false alarm on the evaluation sentences
+- [x] **R2. MCP server.** The engines as tools for any assistant (standard library, stdio); a field that a module does not have is refused by name, a missing value is asked for, never filled in
+- [x] **R3. Drive trains and comparisons.** Router with "also" and "compare"; `drivetrain.py` splits the ratio and hands on torque and speed (power conserved, tested); Fusion turns the stages together (40° in, 3.4° and 1.7° out, as computed). Findings: `isGrounded` is refused inside a sub-component, so the stages are built at the root through a proxy that shifts new occurrences; asking the router for more fields made it lose 'planetary reducer', now decided in code by the word itself
+- [x] **R4. The right question.** Lid weight and length instead of a moment; ratio from the two speeds
+- [x] **R5. Speed.** `localhost` cost 2 s per LLM request on Windows (IPv6 tried first): 6 s -> 2 s per sentence. Dwell six-bar 3x faster and solvable in cases that failed: the single best arc could miss the transmission angle by a hair, now the best five are tried
+
 ## A. Infrastructure
 - [x] **A1. Git.** Version control, every step committed
 - [x] **A2. Tests.** `python -m pytest`: formulas and simulations are checked automatically

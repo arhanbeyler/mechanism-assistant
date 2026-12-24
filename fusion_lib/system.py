@@ -57,5 +57,6 @@ def build(mech, root, design=None):
             if joint.name.split(" (")[0] in INPUTS:
                 joint.name = f"Stage {i + 1} input"
                 break
-        y = max(o.boundingBox.maxPoint.y for o in root.occurrences) * 10 + GAP
+        # the bodies' boxes: an occurrence's own box is still empty right after it was built
+        y = max(b.boundingBox.maxPoint.y for o in root.occurrences for b in o.bRepBodies) * 10 + GAP
     design.attributes.add(fourbar.MARK_GROUP, "train_factors", json.dumps(mech["factors"]))
