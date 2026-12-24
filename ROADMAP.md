@@ -2,7 +2,7 @@
 
 **Project:** AI-Driven Autonomous Kinematic Synthesis and Parametric CAD Generation System
 
-**Status:** v1.0 released on 2026-10-16 (34 modules, 398 tests, llm_eval 122/122, every module built in Fusion). The open items below are for later versions.
+**Status:** v1.1 (2026-12-24): 34 modules, drive trains, comparisons, MCP server; 427 tests, llm_eval 131/131, every module built in Fusion. The open items below are for later versions.
 
 **Core rule:** the LLM only understands the request and turns it into JSON; it produces no dimension.
 Deterministic engines compute the numbers, an independent simulation verifies them, Fusion draws.
@@ -17,6 +17,7 @@ Sentence → LLM (Ollama, local) → engines + checks → Fusion 360
 - [x] **R3. Drive trains and comparisons.** Router with "also" and "compare"; `drivetrain.py` splits the ratio and hands on torque and speed (power conserved, tested); Fusion turns the stages together (40° in, 3.4° and 1.7° out, as computed). Findings: `isGrounded` is refused inside a sub-component, so the stages are built at the root through a proxy that shifts new occurrences; asking the router for more fields made it lose 'planetary reducer', now decided in code by the word itself
 - [x] **R4. The right question.** Lid weight and length instead of a moment; ratio from the two speeds
 - [x] **R5. Speed.** `localhost` cost 2 s per LLM request on Windows (IPv6 tried first): 6 s -> 2 s per sentence. Dwell six-bar 3x faster and solvable in cases that failed: the single best arc could miss the transmission angle by a hair, now the best five are tried
+- [x] **R6. Newer local models tried, qwen3.5:9b stays.** On the 131 sentences: qwen3.5:9b 131, gemma4:12b 128 (one hang that crashed its server in a first run), qwen3:14b 120; about the same speed on 12 GB. The prompts were tuned on qwen3.5, so the comparison favours it. Finding: gemma answered 1460 / 730 = 2.027, which showed that the belt and chain prompts let the LLM divide; the code does it now
 
 ## A. Infrastructure
 - [x] **A1. Git.** Version control, every step committed

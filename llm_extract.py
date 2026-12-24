@@ -246,7 +246,7 @@ FLEX_DRIVE_TEXT = (
     "power_kW: transmitted power in kW ('2 kW' -> 2, '750 W' -> 0.75, 1 HP = 0.746 kW). torque_Nm: input torque "
     "in N·m only if given. speed_rpm: INPUT (driver / motor) speed ('1450 devir', '1450 rpm', '1450 d/d'). "
     "gear_ratio: input speed / output speed ('1:3', 'oran 3', '3 kat yavaşlatsın' -> 3; 'devri 2 katına "
-    "çıkarsın' / 'speed up 2x' -> 0.5; '1400 devirden 560 devire' -> 2.5); null if not given. shock: 'smooth' "
+    "çıkarsın' / 'speed up 2x' -> 0.5); null if only speeds are given, never divide. shock: 'smooth' "
     "(düzgün, darbesiz, fan, uniform), 'moderate' (orta darbeli, konveyör), 'heavy' (ağır darbeli, kırıcı, "
     "crusher) only if described, else null. center_distance_mm: distance between the shafts (eksenler arası, "
     "mil mesafesi, 'aradaki mesafe 400 mm') only if given.")
@@ -566,14 +566,14 @@ SHAFT = (_schema({
     "'plain' (düz) only if named. shaft_material: '1020' or '1045' only if named. safety_n: required safety "
     "factor if given ('emniyet katsayısı 2.5')."))
 
-# Gear stages also take the speed wanted at the output; pipeline.py turns the two speeds into the ratio.
-for _schema_, _prompt in (REDUCER, GEAR, HELICAL, BEVEL, WORM, PLANETARY):
+# Every speed-changing stage also takes the speed wanted at the output; pipeline.py turns the two speeds into the ratio.
+for _schema_, _prompt in (REDUCER, GEAR, HELICAL, BEVEL, WORM, PLANETARY, CHAIN_DRIVE, BELT_DRIVE):
     _schema_["properties"]["output_speed_rpm"] = {"type": ["number", "null"]}
     _schema_["required"].append("output_speed_rpm")
 _OUT_SPEED = (" output_speed_rpm: the speed wanted at the OUTPUT / driven side only if given ('tambur 60 devir dönsün', "
-              "'çıkış 100 rpm', 'the drum turns at 60 rpm'); then gear_ratio stays null unless a ratio is written too.")
-REDUCER, GEAR, HELICAL, BEVEL, WORM, PLANETARY = (
-    (_s, _p + _OUT_SPEED) for _s, _p in (REDUCER, GEAR, HELICAL, BEVEL, WORM, PLANETARY))
+              "'çıkış 100 rpm', 'fan devri 560', 'the drum turns at 60 rpm', the second speed of '1400 devirden 560 devire'); then gear_ratio stays null unless a ratio is written too.")
+REDUCER, GEAR, HELICAL, BEVEL, WORM, PLANETARY, CHAIN_DRIVE, BELT_DRIVE = (
+    (_s, _p + _OUT_SPEED) for _s, _p in (REDUCER, GEAR, HELICAL, BEVEL, WORM, PLANETARY, CHAIN_DRIVE, BELT_DRIVE))
 
 # Several stages in one power path (drivetrain.py): what enters, what must come out, and the stages in order
 SYSTEM = (_schema({

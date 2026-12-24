@@ -109,3 +109,8 @@ def test_lid_gives_the_spring_moment():
     assert r["status"] == "missing" and "how long the lid is" in r["message"]
     r = pipeline.design_from_spec(dict(lid, lid_length_mm=200))
     assert r["target"]["M"] == pytest.approx(0.5 * 9.81 * 100) and "Moment from the lid" in r["notes"][0]
+
+
+def test_a_belt_ratio_is_divided_by_the_code():
+    r = pipeline.design_from_spec({"mechanism_type": "belt_drive", "power_kW": 7.5, "speed_rpm": 1460, "output_speed_rpm": 730})
+    assert r["status"] == "ok" and r["spec"]["gear_ratio"] == 2 and r["drive"]["rpm_out"] == pytest.approx(730, rel=0.03)

@@ -109,7 +109,7 @@ flowchart LR
   module-specific extractor fills its fields). Missing values are reported, never guessed. A regex backstop
   catches input angles and speeds the model misses, a force written in N / kN that the model took for a mass, and a worm's output torque the model dropped. **Nothing stated is dropped silently:** every number of the
   sentence must end up in the design, otherwise ("at most 60 mm wide", "M8", "20000 hours") it is listed as not taken into
-  account in front of the result. The evaluation set is `tools/llm_eval.py` (122/122, incl. 15
+  account in front of the result. The evaluation set is `tools/llm_eval.py` (131/131, incl. 9 drive trains, comparisons and unmet requirements, and 15
   edits of an existing design).
 * **Edits:** once a design is on screen, "make the crank 40 mm", "use aluminium" or "krankı 5 mm uzat" change it.
   The LLM lists the changes; every amount must appear in the message, so "a bit longer" gets a question, not a guess.
@@ -273,7 +273,7 @@ More findings are in [ROADMAP.md](ROADMAP.md).
   press *Draw in Fusion*, *1 turn* / *Loop* and *FEA*.
 * **Terminal:** `python main.py "30 mm crank, 60° swing, 5 kg at the tip, PETG"` writes `output/mechanism.json`
   (the *FourBar* script in `fusion_scripts/` draws it).
-* **Tests:** `python -m pytest`. This runs 426 tests on formulas, simulation, sizing, FEA and geometry.
+* **Tests:** `python -m pytest`. This runs 427 tests on formulas, simulation, sizing, FEA and geometry.
 * **LLM evaluation:** `python tools/llm_eval.py` (requires Ollama running).
 * **Fusion smoke test:** `python tools/fusion_smoke.py` builds every module's default design in Fusion through the add-in's bridge (36/36 build); create an empty `.bridge_enabled` file in the repository root first and restart the add-in.
 
