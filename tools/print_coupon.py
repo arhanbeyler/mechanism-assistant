@@ -9,13 +9,12 @@ Print it as it lies (every part stands on the bed, no supports), then try to tur
 holding the pin's knob: the smallest clearance whose ring turns freely is the one for print-in-place pins.
 """
 
-import json
 import os
 import sys
-import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-URL = "http://127.0.0.1:8765/exec"
+sys.path.insert(0, ROOT)
+from tools import bridge  # noqa: E402
 
 CODE = '''
 import os
@@ -34,12 +33,8 @@ print("exported", path, "clearances", cs)
 
 
 def main():
-    token = open(os.path.join(ROOT, ".bridge_token")).read().strip()
     cs = [float(a) for a in sys.argv[1:]]
-    req = urllib.request.Request(URL, data=CODE.format(cs=cs).encode(), headers={"X-Token": token}, method="POST")
-    with urllib.request.urlopen(req, timeout=300) as resp:
-        d = json.loads(resp.read())
-    print((d.get("value") or d.get("error", "")).strip())
+    print(bridge.execute(CODE.format(cs=cs)))
 
 
 if __name__ == "__main__":

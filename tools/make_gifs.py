@@ -13,15 +13,14 @@ tables by the add-in itself and are not in the set.
 import json
 import os
 import sys
-import urllib.request
 
 from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 import pipeline  # noqa: E402
+from tools import bridge  # noqa: E402
 
-URL = "http://127.0.0.1:8765/exec"
 OUT = os.path.join(ROOT, "docs", "img", "anim")
 TMP = os.path.join(ROOT, "output", "gif_frames")
 SET = ["fourbar", "slider_crank", "dwell", "quick_return", "planetary", "worm_gear", "press", "spring",
@@ -110,14 +109,9 @@ print(json.dumps(names))
 '''
 
 
-def capture(kind, token):
+def capture(kind):
     code = "import json\n" + CODE.format(kind=kind, steps=STEPS, tmp=TMP, size=SIZE)
-    req = urllib.request.Request(URL, data=code.encode(), headers={"X-Token": token}, method="POST")
-    with urllib.request.urlopen(req, timeout=300) as resp:
-        d = json.loads(resp.read())
-    if d.get("error"):
-        raise RuntimeError(d["error"][-400:])
-    return json.loads(d["value"].strip().splitlines()[-1])
+    return json.loads(bridge.execute(code).splitlines()[-1])
 
 
 def to_gif(kind, names, frame_ms):
@@ -134,9 +128,8 @@ def to_gif(kind, names, frame_ms):
 
 
 def main():
-    token = open(os.path.join(ROOT, ".bridge_token")).read().strip()
     for kind in sys.argv[1:] or SET:
-        names = capture(kind, token)
+        names = capture(kind)
         if not names:
             print(kind, "nothing moves")
             continue
