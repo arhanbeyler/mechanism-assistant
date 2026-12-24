@@ -31,6 +31,7 @@ deterministic Python engines size and verify the design; a Fusion 360 add-in dra
 - Fusion (add-in running): `python tools/fusion_smoke.py [kinds]`, `python tools/make_gifs.py [kinds]`,
   `python tools/print_coupon.py`. The bridge starts only if `.bridge_enabled` exists in the repo root (gitignored). It is `POST http://127.0.0.1:8765/exec` with header `X-Token`
   (from `.bridge_token`), 120 s per request. **Fusion freezes while it builds: warn the user before long runs.**
+- After changing the add-in, press its own buttons (or call its `rotate`, `finish_design`) in Fusion: no unit test runs that file.
 - Add-in code changes need a Fusion restart; `fusion_lib` / engines reload on each build.
 
 ## Fusion API pitfalls (learned)

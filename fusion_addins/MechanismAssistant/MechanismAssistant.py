@@ -274,6 +274,37 @@ def train_motions():
             for k, f in enumerate(json.loads(att.value), 1) if f"Stage {k} input" in joints] or None
 
 
+def cam_follower():
+    """For a cam design: (follower slider joint, s table [mm, per degree], slide sign) or None."""
+    design = adsk.fusion.Design.cast(app.activeProduct)
+    if not design:
+        return None
+    table = design.attributes.itemByName(MARK_GROUP, "cam_table")
+    sign = design.attributes.itemByName(MARK_GROUP, "cam_slide_sign")
+    joint = [j for j in design.rootComponent.asBuiltJoints if j.name == "Ground-Follower"]
+    if not (table and sign and joint):
+        return None
+    return (adsk.fusion.SliderJointMotion.cast(joint[0].jointMotion), json.loads(table.value), float(sign.value))
+
+
+def geneva_wheel():
+    """A joint driven from a table (Geneva wheel, ratchet pawl): (follower joint, its angle [deg] per degree of
+    input turn, signs) or None. signs: input / follower joint senses, "step" (the follower gains this much per
+    turn; 0 = it oscillates), "follower" (joint name), "forward" (the input's free direction)."""
+    design = adsk.fusion.Design.cast(app.activeProduct)
+    if not design:
+        return None
+    table = design.attributes.itemByName(MARK_GROUP, "geneva_table")
+    signs = design.attributes.itemByName(MARK_GROUP, "geneva_signs")
+    if not (table and signs):
+        return None
+    sg = json.loads(signs.value)
+    joint = [j for j in design.rootComponent.asBuiltJoints if j.name == sg.get("follower", "Ground-Wheel")]
+    if not joint:
+        return None
+    return (adsk.fusion.RevoluteJointMotion.cast(joint[0].jointMotion), json.loads(table.value), sg)
+
+
 def spring_frames():
     """For a design drawn as frames (springs, snap-fit, living hinge): the frame components, named "<Part> k (...)"
     (0 = free ... last = working), or None."""
@@ -333,6 +364,7 @@ def rotate(mode):
         return
     anim["running"] = True
     anim["geneva_phi"] = None                  # re-read from the wheel joint at the first step
+    anim["train"] = None                       # drive train: [angle turned, the stages' start angles]
     send_to_palette("anim", {"running": True, "mode": mode})
 
     # Limited-angle mechanism (B9): with joint limits, oscillate between them instead of a full turn
@@ -381,8 +413,13 @@ def rotate(mode):
                     if gw:
                         delta = delta * gw[2].get("forward", 1)   # a ratchet only turns its free way
                     motion.rotationValue = motion.rotationValue + delta
-                    for other, factor in (train_motions() or [])[1:]:    # the later stages at their own speeds
-                        other.rotationValue = other.rotationValue + delta * factor
+                    train = train_motions()
+                    if train:                          # the later stages at their own speeds, from the total angle:
+                        if anim["train"] is None:      # Fusion rounds each joint angle to 0.1°, steps would drift
+                            anim["train"] = [0.0, [m.rotationValue for m, _ in train]]
+                        anim["train"][0] += delta
+                        for (other, factor), start in list(zip(train, anim["train"][1]))[1:]:
+                            other.rotationValue = start + anim["train"][0] * factor
                     cf = cam_follower()                # cam: follower from the s(theta) table
                     if cf:
                         slider, table, sgn = cf

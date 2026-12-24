@@ -2,7 +2,7 @@
 
 **Project:** AI-Driven Autonomous Kinematic Synthesis and Parametric CAD Generation System
 
-**Status:** v1.1 (2026-12-24): 34 modules, drive trains, comparisons, MCP server; 427 tests, llm_eval 131/131, every module built in Fusion. The open items below are for later versions.
+**Status:** v1.1 (2026-12-24): 34 modules, drive trains, comparisons, MCP server; 527 tests, llm_eval 131/131, every module built in Fusion. The open items below are for later versions.
 
 **Core rule:** the LLM only understands the request and turns it into JSON; it produces no dimension.
 Deterministic engines compute the numbers, an independent simulation verifies them, Fusion draws.
@@ -18,6 +18,7 @@ Sentence → LLM (Ollama, local) → engines + checks → Fusion 360
 - [x] **R4. The right question.** Lid weight and length instead of a moment; ratio from the two speeds
 - [x] **R5. Speed.** `localhost` cost 2 s per LLM request on Windows (IPv6 tried first): 6 s -> 2 s per sentence. Dwell six-bar 3x faster and solvable in cases that failed: the single best arc could miss the transmission angle by a hair, now the best five are tried
 - [x] **R6. Newer local models tried, qwen3.5:9b stays.** On the 131 sentences: qwen3.5:9b 131, gemma4:12b 128 (one hang that crashed its server in a first run), qwen3:14b 120; about the same speed on 12 GB. The prompts were tuned on qwen3.5, so the comparison favours it. Finding: gemma answered 1460 / 730 = 2.027, which showed that the belt and chain prompts let the LLM divide; the code does it now
+- [x] **R7. Fix after v1.1: '1 turn' / 'Loop' did nothing.** An edit had removed two functions of the add-in, which runs only inside Fusion, so no unit test noticed; the check before the release had turned the joints directly instead of through the add-in's own command. Now a test looks for undefined names in every file, and the command itself was run on the train, four-bar, cam, ratchet, clamp, planetary set, press, Geneva, worm and springs. A train's stages also follow the total angle (0.1° rounding per step had made them drift)
 
 ## A. Infrastructure
 - [x] **A1. Git.** Version control, every step committed
