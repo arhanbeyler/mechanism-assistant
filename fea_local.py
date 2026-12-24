@@ -13,7 +13,6 @@ of linear elements in thin plates.
 Note: this module runs in normal Python, not inside Fusion (needs numpy / scipy / gmsh).
 """
 
-import math
 import os
 import tempfile
 

@@ -8,7 +8,6 @@ Ground-Crank (O2) (the add-in's input), Crank-Coupler (A), Coupler-Rocker (B), R
 Rocker-Rocker arm (rigid), Rocker arm-Coupler 2 (A2), Coupler 2-Output (B2), Output-Ground 2 (O6).
 """
 
-import math
 
 import adsk.core
 import adsk.fusion

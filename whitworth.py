@@ -16,7 +16,6 @@ virtual work T = F |dx/dtheta|; the rod force F / cos(rod angle).  Units: mm, N,
 import math
 
 import slotted
-import strength
 
 N_SIM = 1440
 ROD = 3.5

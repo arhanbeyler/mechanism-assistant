@@ -10,7 +10,6 @@ import json
 import os
 import sys
 
-import kinematics as kin
 from pipeline import design_from_text
 
 ROOT = os.path.dirname(os.path.abspath(__file__))

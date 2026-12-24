@@ -1,6 +1,5 @@
 """F2b: path synthesis (a crank-rocker's coupler point through given points)."""
 
-import math
 
 import pytest
 

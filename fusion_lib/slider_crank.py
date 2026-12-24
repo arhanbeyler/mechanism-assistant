@@ -9,7 +9,6 @@ direction was once ignored by Fusion, see fusion_lib/cam.py). The add-in's turn 
 Fusion's solver moves the rod and the piston.
 """
 
-import math
 
 import adsk.core
 import adsk.fusion

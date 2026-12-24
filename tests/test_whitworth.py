@@ -1,11 +1,9 @@
 """F4c: Whitworth quick return."""
 
-import math
 
 import pytest
 
 import pipeline
-import strength
 import whitworth as w
 
 
