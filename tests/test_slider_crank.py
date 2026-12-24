@@ -81,7 +81,7 @@ def test_pipeline_slider_crank():
 
 
 def test_crank_length_gives_inline_stroke(monkeypatch):
-    monkeypatch.setattr(pipeline, "extract_spec", lambda t: {"mechanism_type": "slider_crank", "crank_length_mm": 25,
+    monkeypatch.setattr(pipeline, "extract_spec", lambda t, kind=None: {"mechanism_type": "slider_crank", "crank_length_mm": 25,
                                                             "stroke_mm": None, "offset_mm": None, "material": None})
     r = pipeline.design_from_text("x")
     assert r["status"] == "ok" and r["slider"]["stroke"] == pytest.approx(50, abs=0.01)

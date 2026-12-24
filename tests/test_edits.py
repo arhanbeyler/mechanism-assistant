@@ -74,7 +74,7 @@ def test_edit_flow_redesigns(monkeypatch):
 
 def test_new_request_is_not_an_edit(monkeypatch):
     monkeypatch.setattr(pipeline.llm_extract, "extract_edit", lambda t, p: {"is_edit": False, "changes": []})
-    monkeypatch.setattr(pipeline, "extract_spec", lambda t: dict(FOURBAR, crank_length_mm=25))
+    monkeypatch.setattr(pipeline, "extract_spec", lambda t, kind=None: dict(FOURBAR, crank_length_mm=25))
     r = pipeline.design_from_text("25 mm krank, 60° salınım", prev_spec=FOURBAR)
     assert not r.get("edit") and r["lengths"]["a"] == pytest.approx(25)
 

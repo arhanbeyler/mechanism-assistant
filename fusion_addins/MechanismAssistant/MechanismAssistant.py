@@ -39,7 +39,7 @@ PALETTE_ID = "MechanismAssistantPalette"
 CMD_ID = "MechanismAssistantCmd"
 EVENT_ID = "MechanismAssistantMainThread"
 MARK_GROUP = "MechanismAssistant"   # attribute group of the drawn document (same as fusion_lib.fourbar)
-BRIDGE_PORT = 8765
+BRIDGE_PORT = 8765          # default; a number written in .bridge_enabled replaces it
 TOKEN_FILE = os.path.join(ROOT, ".bridge_token")
 BRIDGE_FLAG = os.path.join(ROOT, ".bridge_enabled")    # opt-in: users who only design never open the port
 LOG_FILE = os.path.join(ROOT, "output", "addin.log")
@@ -252,41 +252,24 @@ def crank_motion():
     design = adsk.fusion.Design.cast(app.activeProduct)
     if not design:
         return None
+    train = train_motions()
+    if train:
+        return train[0][0]
     for j in design.rootComponent.asBuiltJoints:
         if j.name.startswith(("Ground-Crank", "Ground-Handle")) or j.name in INPUT_JOINTS:
             return adsk.fusion.RevoluteJointMotion.cast(j.jointMotion)
     return None
 
 
-def cam_follower():
-    """For a cam design: (follower slider joint, s table [mm, per degree], slide sign) or None."""
+def train_motions():
+    """For a drive train: [(input motion of a stage, its speed relative to the first stage)], else None."""
     design = adsk.fusion.Design.cast(app.activeProduct)
-    if not design:
+    att = design and design.attributes.itemByName(MARK_GROUP, "train_factors")
+    if not att:
         return None
-    table = design.attributes.itemByName(MARK_GROUP, "cam_table")
-    sign = design.attributes.itemByName(MARK_GROUP, "cam_slide_sign")
-    joint = [j for j in design.rootComponent.asBuiltJoints if j.name == "Ground-Follower"]
-    if not (table and sign and joint):
-        return None
-    return (adsk.fusion.SliderJointMotion.cast(joint[0].jointMotion), json.loads(table.value), float(sign.value))
-
-
-def geneva_wheel():
-    """A joint driven from a table (Geneva wheel, ratchet pawl): (follower joint, its angle [deg] per degree of
-    input turn, signs) or None. signs: input / follower joint senses, "step" (the follower gains this much per
-    turn; 0 = it oscillates), "follower" (joint name), "forward" (the input's free direction)."""
-    design = adsk.fusion.Design.cast(app.activeProduct)
-    if not design:
-        return None
-    table = design.attributes.itemByName(MARK_GROUP, "geneva_table")
-    signs = design.attributes.itemByName(MARK_GROUP, "geneva_signs")
-    if not (table and signs):
-        return None
-    sg = json.loads(signs.value)
-    joint = [j for j in design.rootComponent.asBuiltJoints if j.name == sg.get("follower", "Ground-Wheel")]
-    if not joint:
-        return None
-    return (adsk.fusion.RevoluteJointMotion.cast(joint[0].jointMotion), json.loads(table.value), sg)
+    joints = {j.name: j for j in design.rootComponent.asBuiltJoints}
+    return [(adsk.fusion.RevoluteJointMotion.cast(joints[f"Stage {k} input"].jointMotion), f)
+            for k, f in enumerate(json.loads(att.value), 1) if f"Stage {k} input" in joints] or None
 
 
 def spring_frames():
@@ -396,6 +379,8 @@ def rotate(mode):
                     if gw:
                         delta = delta * gw[2].get("forward", 1)   # a ratchet only turns its free way
                     motion.rotationValue = motion.rotationValue + delta
+                    for other, factor in (train_motions() or [])[1:]:    # the later stages at their own speeds
+                        other.rotationValue = other.rotationValue + delta * factor
                     cf = cam_follower()                # cam: follower from the s(theta) table
                     if cf:
                         slider, table, sgn = cf
@@ -596,7 +581,11 @@ class BridgeServer(ThreadingHTTPServer):
 
 
 def start_bridge():
-    global server, TOKEN
+    global server, TOKEN, BRIDGE_PORT
+    with open(BRIDGE_FLAG, encoding="utf-8") as fh:
+        port = fh.read().strip()
+    if port.isdigit():
+        BRIDGE_PORT = int(port)
     # The token is persistent: it stays the same when the add-in restarts
     try:
         with open(TOKEN_FILE, encoding="utf-8") as fh:
@@ -622,7 +611,7 @@ def warm_up_llm():
         try:
             import llm_extract
             req = urllib.request.Request(
-                "http://localhost:11434/api/generate",
+                "http://127.0.0.1:11434/api/generate",
                 data=json.dumps({"model": llm_extract.MODEL, "keep_alive": "30m"}).encode(),
                 headers={"Content-Type": "application/json"})
             urllib.request.urlopen(req, timeout=300).read()

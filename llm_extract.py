@@ -14,11 +14,12 @@ OpenAI-compatible API; switching to LM Studio only changes BASE_URL.
 """
 
 import json
+import re
 import sys
 import time
 import urllib.request
 
-BASE_URL = "http://localhost:11434/v1"   # LM Studio: http://localhost:1234/v1
+BASE_URL = "http://127.0.0.1:11434/v1"   # not "localhost": Windows tries IPv6 first, +2 s per request (LM Studio: port 1234)
 MODEL = "qwen3.5:9b"
 
 COMMON = ("You extract design requirements from the user's text (usually Turkish) into JSON. "
@@ -34,13 +35,15 @@ def _schema(props):
 
 
 # ---------------------------------------------------------------- 1) router
-ROUTER_SCHEMA = _schema({"kind": {"type": "string",
-                                   "enum": ["fourbar", "slider_crank", "straight_line", "geneva", "toggle_clamp",
-                                            "scotch_yoke", "quick_return", "ratchet", "power_screw", "rack_pinion",
-                                            "chain_drive", "belt_drive", "planetary", "helical_gear", "worm_gear", "bevel_gear", "bolted_joint", "welded_joint", "press_fit", "torsion_spring", "flywheel", "clutch", "snap_fit", "flexure", "press", "path_synthesis", "coupling", "disc_spring", "extension_spring", "spline", "dwell", "reducer", "spur_gear",
-                                            "spring", "cam", "shaft", "unknown"]}})
+KINDS = ["fourbar", "slider_crank", "straight_line", "geneva", "toggle_clamp",
+         "scotch_yoke", "quick_return", "ratchet", "power_screw", "rack_pinion",
+         "chain_drive", "belt_drive", "planetary", "helical_gear", "worm_gear", "bevel_gear", "bolted_joint", "welded_joint", "press_fit", "torsion_spring", "flywheel", "clutch", "snap_fit", "flexure", "press", "path_synthesis", "coupling", "disc_spring", "extension_spring", "spline", "dwell", "reducer", "spur_gear",
+         "spring", "cam", "shaft", "unknown"]
+ROUTER_SCHEMA = _schema({"kind": {"type": "string", "enum": KINDS},
+                         "also": {"type": "array", "items": {"type": "string", "enum": KINDS}},
+                         "compare": {"type": "boolean"}})
 ROUTER_PROMPT = (
-    "Classify what the user wants to design. Answer only the kind. "
+    "Classify what the user wants to design. kind: the (first) machine element asked for. "
     "'shaft': sizing a rotating shaft / axle (mil, şaft, aks, 'mil çapı', torque and bending on a shaft, yorulma). "
     "'cam': a cam and follower (kam, eksantrik, itici, 'X mm kaldırsın', yükselme/bekleme/dönüş açıları). "
     "'spring': a compression spring (yay, basma yayı, konik yay). "
@@ -113,7 +116,13 @@ ROUTER_PROMPT = (
     "'motora bağlı', motor power in kW); not when planetary / planet / epicyclic is said. "
     "'spur_gear': only a gear pair (dişli, dişli çifti, çevrim oranı, 'X kat yavaşlatsın' without a gearbox). "
     "'fourbar': a linkage / mechanism with links, crank, lever or swinging arm (krank, kol, biyel, dört çubuk, "
-    "altı çubuk / six-bar / Watt for a large swing, salınım, 'kolu X derece çevirince'). 'unknown': anything else.")
+    "altı çubuk / six-bar / Watt for a large swing, salınım, 'kolu X derece çevirince'). 'unknown': anything else. "
+    "also: the OTHER kinds, only when the text asks for more than one machine element to be designed: together in one "
+    "machine ('redüktör ve kaplin', 'redüktör + zincir', 'a gearbox and a flange coupling') or as alternatives "
+    "('zincir mi helis dişli mi', 'a chain or a helical gear pair'). A motor, conveyor, drum, shaft diameter or lid that "
+    "is only mentioned is not a kind. Normally also = []. "
+    "compare: true only when the user asks which of several is better or wants them compared ('hangisi daha iyi', "
+    "'mi yoksa', 'which is better', 'karşılaştır'); else false.")
 
 # ---------------------------------------------------------------- 2) module extractors
 FOURBAR = (_schema({
@@ -358,10 +367,14 @@ TORSION_SPRING = (_schema({
     "torque_Nm": {"type": ["number", "null"]},
     "spring_angle_deg": {"type": ["number", "null"]},
     "arbor_mm": {"type": ["number", "null"]},
+    "lid_mass_kg": {"type": ["number", "null"]},
+    "lid_length_mm": {"type": ["number", "null"]},
 }), COMMON + (
     "The user wants a torsion spring. torque_Nm: the moment in N·m at the working angle ('0.5 Nm' -> 0.5, "
     "'500 N·mm' -> 0.5, '5 kg·cm' -> 0.4905). spring_angle_deg: how far it is twisted at that moment ('90 derece "
-    "kurulunca', 'at 120°'). arbor_mm: the rod / pin / shaft it sits on, if given ('8 mm milin üstünde')."))
+    "kurulunca', 'at 120°'). arbor_mm: the rod / pin / shaft it sits on, if given ('8 mm milin üstünde'). "
+    "lid_mass_kg: mass in kg of the lid / door / flap the spring helps to open, if given ('3 kg kapak', '80 kg garaj "
+    "kapısı'). lid_length_mm: that lid's size from the hinge to its free edge, if given ('60 cm boyunda kapak' -> 600)."))
 
 PRESS = (_schema({
     "torque_Nm": {"type": ["number", "null"]},
@@ -553,6 +566,35 @@ SHAFT = (_schema({
     "'plain' (düz) only if named. shaft_material: '1020' or '1045' only if named. safety_n: required safety "
     "factor if given ('emniyet katsayısı 2.5')."))
 
+# Gear stages also take the speed wanted at the output; pipeline.py turns the two speeds into the ratio.
+for _schema_, _prompt in (REDUCER, GEAR, HELICAL, BEVEL, WORM, PLANETARY):
+    _schema_["properties"]["output_speed_rpm"] = {"type": ["number", "null"]}
+    _schema_["required"].append("output_speed_rpm")
+_OUT_SPEED = (" output_speed_rpm: the speed wanted at the OUTPUT / driven side only if given ('tambur 60 devir dönsün', "
+              "'çıkış 100 rpm', 'the drum turns at 60 rpm'); then gear_ratio stays null unless a ratio is written too.")
+REDUCER, GEAR, HELICAL, BEVEL, WORM, PLANETARY = (
+    (_s, _p + _OUT_SPEED) for _s, _p in (REDUCER, GEAR, HELICAL, BEVEL, WORM, PLANETARY))
+
+# Several stages in one power path (drivetrain.py): what enters, what must come out, and the stages in order
+SYSTEM = (_schema({
+    "power_kW": {"type": ["number", "null"]},
+    "torque_Nm": {"type": ["number", "null"]},
+    "speed_rpm": {"type": ["number", "null"]},
+    "output_speed_rpm": {"type": ["number", "null"]},
+    "total_ratio": {"type": ["number", "null"]},
+    "stages": {"type": "array", "items": _schema({
+        "kind": {"type": "string", "enum": ["reducer", "spur_gear", "helical_gear", "bevel_gear", "worm_gear", "planetary",
+                                            "chain_drive", "belt_drive", "coupling", "clutch", "spline", "press_fit"]},
+        "gear_ratio": {"type": ["number", "null"]},
+    })},
+}), COMMON + (
+    "The user wants a drive train of several machine elements between a motor and a load. power_kW: motor power ('2 kW', "
+    "'750 W' -> 0.75). torque_Nm: motor torque in N·m if given. speed_rpm: MOTOR speed. output_speed_rpm: speed wanted at "
+    "the load / drum / wheel if given ('tambur 60 devir dönsün' -> 60). total_ratio: the ratio of the WHOLE train only if "
+    "written as such. stages: every element to design, in order from the motor to the load; gear_ratio of a stage only "
+    "if the text gives that stage its own ratio ('1:4 gearbox and a coupling' -> reducer 4, coupling null; a coupling, "
+    "clutch, spline or press fit never has one)."))
+
 MODULE_EXTRACTORS = {"fourbar": FOURBAR, "slider_crank": SLIDER_CRANK, "straight_line": STRAIGHT_LINE, "geneva": GENEVA, "toggle_clamp": TOGGLE_CLAMP, "scotch_yoke": SCOTCH_YOKE, "ratchet": RATCHET, "power_screw": POWER_SCREW, "rack_pinion": RACK_PINION,
                      "chain_drive": CHAIN_DRIVE, "planetary": PLANETARY, "helical_gear": HELICAL, "worm_gear": WORM, "bevel_gear": BEVEL, "bolted_joint": BOLTED, "welded_joint": WELDED, "press_fit": PRESS, "torsion_spring": TORSION_SPRING, "flywheel": FLYWHEEL, "press": CRANK_PRESS, "path_synthesis": PATH, "coupling": COUPLING, "disc_spring": DISC, "extension_spring": EXTENSION, "spline": SPLINE, "dwell": DWELL, "snap_fit": SNAP, "flexure": FLEXURE, "clutch": CLUTCH, "belt_drive": BELT_DRIVE,
                      "quick_return": QUICK_RETURN, "reducer": REDUCER, "spur_gear": GEAR, "spring": SPRING, "cam": CAM, "shaft": SHAFT}
@@ -654,13 +696,22 @@ def _chat(system, user_text, schema, name):
     return json.loads(reply["choices"][0]["message"]["content"])
 
 
-def route(user_text: str) -> str:
-    return _chat(ROUTER_PROMPT, user_text, ROUTER_SCHEMA, "route")["kind"]
+def route(user_text: str) -> dict:
+    """{"kind", "also": other kinds asked for, "compare": are they alternatives}."""
+    r = _chat(ROUTER_PROMPT, user_text, ROUTER_SCHEMA, "route")
+    if r["kind"] in ("reducer", "spur_gear") and "planetary" not in r["also"] and re.search(r"planet|gezegen|epicyclic", user_text, re.IGNORECASE):
+        r["kind"] = "planetary"                            # 'planetary reducer': the word decides, not the model
+    also = [k for k in dict.fromkeys(r["also"]) if k in MODULE_EXTRACTORS and k != r["kind"]]
+    return {"kind": r["kind"], "also": also, "compare": bool(r["compare"] and also)}
 
 
-def extract_spec(user_text: str) -> dict:
-    """Two-stage extraction. Returns a dict with all fields (None where the module has no such field)."""
-    kind = route(user_text)
+def extract_system(user_text: str) -> dict:
+    return _chat(SYSTEM[1], user_text, SYSTEM[0], "system")
+
+
+def extract_spec(user_text: str, kind: str = None) -> dict:
+    """Two-stage extraction (kind: skip the router). Returns a dict with all fields (None where the module has none)."""
+    kind = kind or route(user_text)["kind"]
     spec = dict(ALL_FIELDS)
     if kind not in MODULE_EXTRACTORS:
         return spec

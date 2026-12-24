@@ -36,6 +36,7 @@ import slotted
 import slider_crank
 import spline
 import din5480
+import drivetrain
 import snapfit
 import springs
 import toggle
@@ -557,6 +558,69 @@ def input_turn_backstop(text, spec):
     return fixed, f"Read from the sentence: the input arm turns {angle:g}° (limited-angle mechanism)."
 
 
+# ---------------------------------------------------------------- numbers of the sentence that nothing used
+_STATED = re.compile(r"(?:(?<![\w.,/])|(?<=\bM))(\d+(?:[.,]\d+)?)(?:\s*(°|%|[^\W\d_]+(?:\s?[·.*/]\s?[^\W\d_]+)?))?")
+_NAMED = re.compile(r"\b(?:ISO|DIN|AISI|EN|ANSI|no\.?)\s*$", re.IGNORECASE)     # 'DIN 5480' is a name, not a value
+_USED_FACTORS = (1.0, 10.0, 100.0, 1000.0, 0.1, 0.01, 0.001, 9.81, 9810.0, 0.0981, 0.746, 2.0, 0.5)
+_COUNTED = ("kademe", "stage", "tane", "adet", "parça")                      # 'iki / 2 kademeli' describes, is no input
+
+
+def _numbers(value):
+    if isinstance(value, bool) or value is None:
+        return []
+    if isinstance(value, (int, float)):
+        return [abs(float(value))]
+    if isinstance(value, str):
+        return [float(n) for n in re.findall(r"\d+(?:\.\d+)?", value)]
+    if isinstance(value, dict):
+        value = value.values()
+    return [n for v in value for n in _numbers(v)]
+
+
+def unused_numbers(text, *specs):
+    """The quantities written in the sentence ('60 mm') that no extracted value came from, so that a requirement the
+    module has no field for is reported instead of being dropped silently. No LLM: every number must match a value of
+    the specs, directly, by a unit factor, or as the ratio of two numbers of the sentence."""
+    have = [n for s in specs for n in _numbers(s)]
+    found = [(float(m.group(1).replace(",", ".")), m) for m in _STATED.finditer(text)]
+    stated = [n for n, _ in found]
+    same = lambda a, b: abs(a - b) <= 2e-3 * max(abs(a), abs(b), 1e-9)
+    out = []
+    for n, m in found:
+        before, after = text[:m.start()], text[m.end(1):]
+        if re.match(r"\s*:\s*\d", after) or (re.search(r"\d\s*:\s*$", before) and n == 1):
+            if n == 1:                                                        # the 1 of '1:4'
+                continue
+        if _NAMED.search(before) or any(w in (m.group(2) or "").lower() for w in _COUNTED):
+            continue
+        if any(same(v, n * f) for v in have for f in _USED_FACTORS):
+            continue
+        if n and any(same(v, 1 / n) or same(v, 1 + n / 100) for v in have):
+            continue
+        if any(o and n and (same(v, o / n) or same(v, n / o)) for v in have for o in stated if o != n):
+            continue
+        if "," in m.group(1) and all(any(same(v, float(q)) for v in have) for q in m.group(1).split(",")):
+            continue                                                          # '(40,10)': two coordinates, not 40.1
+        out.append(("M" if before.endswith("M") else "") + m.group(0).strip())     # 'M8'
+    return list(dict.fromkeys(out))
+
+
+def _report_unused(result, unused):
+    """Puts the unused quantities in front of the message and among the checks: a design that ignores a stated
+    requirement must not read 'all checks passed'."""
+    if not unused or result.get("status") not in ("ok", "failed", "compared"):
+        return result
+    said = ", ".join(f"“{u}”" for u in unused)
+    size = drivetrain.envelope(result)
+    detail = f"{said} has no place in this module" + (
+        f"; the design measures {size[0]:.0f} × {size[1]:.0f} × {size[2]:.0f} mm" if size else "")
+    result["unused"] = unused
+    result["checks"] = [{"name": "Everything in the sentence used", "ok": False, "detail": detail}] + list(result.get("checks") or [])
+    result["message"] = (f"NOT taken into account: {detail}. "
+                         + result.get("message", "").replace("All checks passed", "The engine's own checks passed"))
+    return result
+
+
 # ---------------------------------------------------------------- K1: edits of the current design
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
 # factors written as words ("twice", "iki katına", "yarısı") for 'multiply' edits
@@ -647,15 +711,117 @@ def design_from_text(text, on_status=None, prev_spec=None):
             result.update(text=text, edit=True)
             return result
     say("The LLM is reading the sentence...")
-    spec, note = input_turn_backstop(text, extract_spec(text))
-    spec, f_note = force_backstop(text, spec)
-    spec, t_note = output_torque_backstop(text, spec)
-    note = " ".join(n for n in (note, f_note, t_note) if n) or None
+    asked = llm_extract.route(text)
+    kinds = [asked["kind"]] + asked["also"]
+    if asked["compare"]:
+        return dict(_compare(text, kinds, say), text=text)
+    if len(kinds) > 1 and set(kinds) <= set(drivetrain.STAGES + drivetrain.ENDS) and set(kinds) & set(drivetrain.STAGES):
+        return dict(_drive_train(text, say), text=text)
+    spec, note = spec_from_text(text, kinds[0])
     result = design_from_spec(spec, on_status)
     if note and "message" in result:
         result["message"] = note + " " + result["message"]
+    if asked["also"] and result.get("status") in ("ok", "failed"):
+        others = ", ".join(llm_extract.DESCRIPTION[k] for k in asked["also"])
+        result["message"] += f" Also asked for: {others}. Please ask for it in a sentence of its own."
     result["text"] = text
-    return result
+    return _report_unused(result, unused_numbers(text, spec))
+
+
+def spec_from_text(text, kind=None):
+    """The LLM's extraction plus the code safety nets. Returns (spec, note or None)."""
+    spec, note = input_turn_backstop(text, extract_spec(text, kind))
+    spec, f_note = force_backstop(text, spec)
+    spec, t_note = output_torque_backstop(text, spec)
+    return spec, " ".join(n for n in (note, f_note, t_note) if n) or None
+
+
+def _compare(text, kinds, say):
+    """The same request designed with every kind named; those that pass first, then the smaller outside size."""
+    parts, specs = [], []
+    for k in kinds:
+        say(f"Comparing: {llm_extract.DESCRIPTION[k]}...")
+        spec, _ = spec_from_text(text, k)
+        specs.append(spec)
+        part = design_from_spec(spec)
+        size = drivetrain.envelope(part)
+        parts.append(dict(part, kind=k, title=llm_extract.DESCRIPTION[k], size_mm=size))
+    volume = lambda p: math.prod(p["size_mm"]) if p["size_mm"] else math.inf
+    parts.sort(key=lambda p: (p["status"] != "ok", volume(p)))
+    passed = [p for p in parts if p["status"] == "ok"]
+    if not passed:
+        head = ("More information is needed to compare them." if any(p["status"] == "missing" for p in parts)
+                else "None of them passes its checks for this request.")
+    elif len(passed) == 1:
+        head = f"Only the {passed[0]['title']} passes all checks."
+    elif volume(passed[0]) < math.inf:
+        head = f"Both pass; the {passed[0]['title']} is the more compact one." if len(passed) == 2 else \
+               f"{len(passed)} pass; the {passed[0]['title']} is the most compact one."
+    else:
+        head = f"{len(passed)} pass all checks; their sizes cannot be compared here."
+    lines = [f"{p['title']}: " + (f"{p['size_mm'][0]:.0f} × {p['size_mm'][1]:.0f} × {p['size_mm'][2]:.0f} mm. "
+                                  if p["size_mm"] else "") + p["message"] for p in parts]
+    result = {"status": "compared", "mechanism_type": "compare", "parts": parts, "checks": [],
+              "message": head + " Cost, noise and lubrication are not compared.\n" + "\n".join(lines)}
+    return _report_unused(result, unused_numbers(text, *specs))
+
+
+def _drive_train(text, say):
+    """Several stages in one power path (drivetrain.py): every stage gets the torque and speed the one before it
+    hands over. Other values of a stage (material, shaft, centre distance) come from its own extractor."""
+    base = {"mechanism_type": "system", "parts": [], "checks": []}
+    say("Drive train: reading the stages...")
+    s = llm_extract.extract_system(text)
+    stages = s["stages"]
+    rpm, T = s.get("speed_rpm"), s.get("torque_Nm")
+    notes = []
+    if not T and s.get("power_kW") and rpm:
+        T = 9550.0 * s["power_kW"] / rpm
+        notes.append(f"Motor torque T = 9550 P / n = {T:.1f} N·m.")
+    if not T:
+        return dict(base, status="missing", message="Missing for the drive train: the motor torque (or its power and speed).")
+    total = s.get("total_ratio") or (rpm / s["output_speed_rpm"] if rpm and s.get("output_speed_rpm") else None)
+    turning = [i for i, st in enumerate(stages) if st["kind"] in drivetrain.STAGES]
+    try:
+        ratios, split = drivetrain.split_ratios([stages[i]["kind"] for i in turning],
+                                                [stages[i].get("gear_ratio") for i in turning], total)
+    except ValueError as e:
+        return dict(base, status="missing", message=f"Missing or contradictory for the drive train: {e}.")
+    if split:
+        notes.append(split)
+    ratio_of = dict(zip(turning, ratios))
+    notes.append("Losses between the stages neglected (worm sets excepted), so the later stages are on the safe side.")
+    parts, specs, lines, y = [], [s], [], 0.0
+    for i, st in enumerate(stages):
+        k = st["kind"]
+        title = llm_extract.DESCRIPTION[k]
+        say(f"Drive train {i + 1}/{len(stages)}: {title}...")
+        spec, _ = spec_from_text(text, k)
+        specs.append(dict(spec))
+        spec.update(torque_Nm=T, speed_rpm=rpm, power_kW=None, output_torque_Nm=None, output_speed_rpm=None,
+                    gear_ratio=ratio_of.get(i))
+        part = dict(design_from_spec(spec), kind=k, title=title, torque_in=T, rpm_in=rpm)
+        parts.append(part)
+        if part["status"] != "ok":
+            return dict(base, status=part["status"], parts=parts, notes=notes, checks=part.get("checks") or [],
+                        message=" ".join(notes) + f"\nStage {i + 1} ({title}, {T:.1f} N·m"
+                                + (f" at {rpm:.0f} rpm" if rpm else "") + f") stops the train: {part['message']}")
+        T_in, n_in = T, rpm
+        if k in drivetrain.STAGES:
+            T, rpm = drivetrain.output(part, T, rpm)
+        lines.append(f"{i + 1}. {title}: {T_in:.1f} N·m" + (f" at {n_in:.0f} rpm" if n_in else "")
+                     + (f" → {T:.1f} N·m" + (f" at {rpm:.0f} rpm" if rpm else "") if k in drivetrain.STAGES else ""))
+    checks = [dict(c, name=f"{p['title']} · {c['name']}") for p in parts for c in p["checks"]]
+    if s.get("output_speed_rpm") and rpm:
+        off = rpm / s["output_speed_rpm"] - 1
+        checks.insert(0, {"name": "Speed at the load", "ok": abs(off) <= 0.05,
+                          "detail": f"{rpm:.1f} rpm (asked {s['output_speed_rpm']:g}, {off * 100:+.1f} %; whole teeth)"})
+    result = dict(base, status="ok", parts=parts, notes=notes, checks=checks,
+                  message=" ".join(notes) + "\nAll checks passed. Motor to load:\n" + "\n".join(lines),
+                  fusion={"type": "system", "passed_checks": True, "parts": [p["fusion"] for p in parts],
+                          "sizes": [drivetrain.envelope(p) for p in parts],
+                          "factors": [p["rpm_in"] / parts[0]["rpm_in"] if p["rpm_in"] else 1.0 for p in parts]})
+    return _report_unused(result, unused_numbers(text, *specs))
 
 
 def design_from_params(crank_length_mm=30, output_swing_deg=60, time_ratio=1.0,
@@ -831,6 +997,13 @@ def design_from_spec(spec, on_status=None):
     inside a module (values far outside what its method covers) comes back as a failed design with the reason,
     never as an exception."""
     spec, note = _sanitize(spec)
+    n_in, n_out, ratio = spec.get("speed_rpm"), spec.get("output_speed_rpm"), spec.get("gear_ratio")
+    if n_out and n_in and not ratio:
+        spec["gear_ratio"] = round(n_in / n_out, 4)
+        note = " ".join(filter(None, (note, f"Ratio from the speeds: {n_in:g} / {n_out:g} = {n_in / n_out:.3g}.")))
+    elif n_out and ratio and not n_in:
+        spec["speed_rpm"] = n_out * ratio
+        note = " ".join(filter(None, (note, f"Input speed from the output: {n_out:g} × {ratio:g} = {n_out * ratio:.0f} rpm.")))
     try:
         result = _design_from_spec(spec, on_status)
     except (ValueError, ZeroDivisionError, OverflowError, TypeError, StopIteration, IndexError, KeyError) as e:
@@ -985,7 +1158,7 @@ def _reducer(result, spec, say):
     if T is None and P is not None and rpm:
         T = 9550.0 * P / rpm
         notes.append(f"Input torque from motor power: T = 9550 P / n = {T:.1f} N·m.")
-    missing = [n for v, n in ((ratio, "ratio"), (rpm, "input speed (rpm)"), (T, "input torque or motor power"))
+    missing = [n for v, n in ((ratio, "ratio (or the input and output speeds)"), (rpm, "input speed (rpm)"), (T, "input torque or motor power"))
                if v is None]
     if missing:
         return dict(result, status="missing", message=f"Missing for the reducer: {', '.join(missing)}.")
@@ -1829,7 +2002,7 @@ def _planetary(result, spec, say):
     if T is None and P is not None and rpm:
         T = 9550.0 * P / rpm
         notes.append(f"Input torque from the power: T = 9550 P / n = {T:.1f} N·m.")
-    missing = [n for v, n in ((ratio, "ratio"), (T, "input torque (or power and speed)")) if not v]
+    missing = [n for v, n in ((ratio, "ratio (or the input and output speeds)"), (T, "input torque (or power and speed)")) if not v]
     if missing:
         return dict(result, status="missing", message=f"Missing for the planetary set: {', '.join(missing)}.")
     ratio = float(ratio)
@@ -1871,7 +2044,7 @@ def _planetary(result, spec, say):
 def _helical_gear(result, spec, say):
     """G1a: helical gear pair. Required: ratio and input torque; the helix angle defaults to 20 deg (reported)."""
     result["mechanism_type"] = "helical_gear"
-    missing = [name for key, name in (("gear_ratio", "ratio"), ("torque_Nm", "input torque (N·m)")) if not spec.get(key)]
+    missing = [name for key, name in (("gear_ratio", "ratio (or the input and output speeds)"), ("torque_Nm", "input torque (N·m)")) if not spec.get(key)]
     if missing:
         return dict(result, status="missing", message=f"Missing for the helical gears: {', '.join(missing)}.")
     ratio, T1 = float(spec["gear_ratio"]), float(spec["torque_Nm"]) * 1000.0
@@ -1923,7 +2096,7 @@ def _worm_gear(result, spec, say):
     if T_in is None and P is not None and rpm:
         T_in = 9550.0 * P / rpm
         notes.append(f"Worm torque from the power: {T_in:.2f} N·m.")
-    missing = [n for v, n in ((ratio, "ratio"), (rpm, "worm speed (rpm)"), (T_out or T_in, "a torque (output or input) or power"))
+    missing = [n for v, n in ((ratio, "ratio (or the input and output speeds)"), (rpm, "worm speed (rpm)"), (T_out or T_in, "a torque (output or input) or power"))
                if not v]
     if missing:
         return dict(result, status="missing", message=f"Missing for the worm gear: {', '.join(missing)}.")
@@ -1972,7 +2145,7 @@ def _worm_gear(result, spec, say):
 def _bevel_gear(result, spec, say):
     """G1c: straight bevel gear pair, shafts at 90 deg. Required: ratio and input torque."""
     result["mechanism_type"] = "bevel_gear"
-    missing = [name for key, name in (("gear_ratio", "ratio"), ("torque_Nm", "input torque (N·m)")) if not spec.get(key)]
+    missing = [name for key, name in (("gear_ratio", "ratio (or the input and output speeds)"), ("torque_Nm", "input torque (N·m)")) if not spec.get(key)]
     if missing:
         return dict(result, status="missing", message=f"Missing for the bevel gears: {', '.join(missing)}.")
     ratio, T1 = float(spec["gear_ratio"]), float(spec["torque_Nm"]) * 1000.0
@@ -2132,13 +2305,23 @@ def _torsion_spring(result, spec, say):
     """H4: helical torsion spring. Required: the moment and the angle it is reached at."""
     result["mechanism_type"] = "torsion_spring"
     M, th = spec.get("torque_Nm"), spec.get("spring_angle_deg")
-    missing = [n for v, n in ((M, "moment (N·m or N·mm)"), (th, "angle at that moment (°)")) if not v]
+    lid, size, lid_note = spec.get("lid_mass_kg"), spec.get("lid_length_mm"), None
+    if not M and (lid or size):
+        ask = [q for v, q in ((lid, "how heavy the lid is (kg)"), (size, "how long the lid is from the hinge to its free edge (mm)"),
+                              (th, "how many degrees it opens")) if not v]
+        if ask:
+            return dict(result, status="missing", message=f"To size the spring I need to know {' and '.join(ask)}.")
+        M = lid * 9.81 * size / 2 / 1000
+        lid_note = (f"Moment from the lid: {lid:g} kg × 9.81 × {size:g}/2 mm = {M:.2f} N·m (lid horizontal, its weight in the "
+                    "middle: the largest moment; the spring carries all of it there).")
+    missing = [n for v, n in ((M, "moment (N·m; or the lid's weight and its length from the hinge)"),
+                              (th, "angle at that moment (°)")) if not v]
     if missing:
         return dict(result, status="missing", message=f"Missing for the torsion spring: {', '.join(missing)}.")
     M, th = float(M) * 1000.0, float(th)
     if not 10 <= th <= 720:
         return dict(result, status="missing", message=f"Working angles of 10–720° are covered (given: {th:g}°).")
-    notes = ["Music wire, straight legs (2 D long unless given), loaded to close the coils."]
+    notes = ([lid_note] if lid_note else []) + ["Music wire, straight legs (2 D long unless given), loaded to close the coils."]
     arbor = spec.get("arbor_mm")
     say("Torsion spring: wire, coil diameter, body turns, inner-fibre stress, arbor clearance...")
     s, s_checks = torsion_spring.design(M, th, "music_wire", float(arbor) if arbor else None, spec.get("leg_mm") or None)
@@ -2554,7 +2737,7 @@ def _reducer2(result, spec, say, T, rpm, ratio, mat_key, shaft_mat, n, notes):
 
 def _spur_gear(result, spec, say):
     """C9: spur gear pair. Required: ratio and input torque (the torque is never invented)."""
-    missing = [name for key, name in (("gear_ratio", "ratio"), ("torque_Nm", "input torque (N·m)"))
+    missing = [name for key, name in (("gear_ratio", "ratio (or the input and output speeds)"), ("torque_Nm", "input torque (N·m)"))
                if spec.get(key) is None]
     if missing:
         return dict(result, status="missing", mechanism_type="spur_gear",

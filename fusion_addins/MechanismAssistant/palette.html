@@ -103,6 +103,8 @@ Everything is computed on this computer, with a local AI.</div>
       <button class="chip">a crank-driven point that moves 100 mm in a straight line</button>
       <button class="chip">worm gear 1:30, 50 N·m output at 1400 rpm, self-locking</button>
       <button class="chip">20 kN crank press, 60 mm stroke, the last 6 mm cutting, 40 strokes a minute</button>
+      <button class="chip">0.75 kW 1400 rpm motor, the drum turns at 60 rpm, use a gearbox and a chain</button>
+      <button class="chip">which is better for 50 N·m at 1:3 and 300 rpm, a chain or a helical gear pair?</button>
       <button class="chip">a linkage whose point passes through (0,0), (40,10), (80,0)</button>
     </div>
     <div class="input">
@@ -328,6 +330,7 @@ Everything is computed on this computer, with a local AI.</div>
   function setKnobs(d) {                 // fill the sliders from a design that came from a sentence
     const s = d.spec || {};
     if (s.material) $("k-mat").value = s.material;
+    if (d.parts) return;                 // a drive train or a comparison: its parts open from the card
     // the module is the spec's type (a Whitworth result comes from quick_return, a two-stage one from reducer)
     const mod = MODULES[s.mechanism_type] ? s.mechanism_type : d.mechanism_type;
     if (MODULES[mod]) {                  // module (C0): its defined parameters
@@ -391,7 +394,7 @@ Everything is computed on this computer, with a local AI.</div>
     if (d.drawn != null) $("turn").hidden = $("loop").hidden = !d.can_move;   // only for a drawing that moves
     if (d.status === "failed") text += "\nThis design was not drawn. Use the sliders to look for a value that works.";
     addMsg("ai", text, tone);
-    if (d.lengths || d.gear || d.spring || d.cam || d.shaft || d.reducer || d.reducer2 || d.slider || d.straight || d.geneva || d.clamp || d.yoke || d.lever || d.ratchet || d.screw || d.rack || d.drive || d.planetary || d.helical || d.worm || d.bevel || d.bolted || d.welded || d.press_fit || d.torsion || d.flywheel || d.clutch || d.snap_fit || d.flexure || d.press || d.pathsynth || d.sixbar || d.coupling || d.disc_spring || d.extension || d.spline || d.whitworth || d.dwell) { renderCard(d); if (d.spec) setKnobs(d); }
+    if (d.parts || d.lengths || d.gear || d.spring || d.cam || d.shaft || d.reducer || d.reducer2 || d.slider || d.straight || d.geneva || d.clamp || d.yoke || d.lever || d.ratchet || d.screw || d.rack || d.drive || d.planetary || d.helical || d.worm || d.bevel || d.bolted || d.welded || d.press_fit || d.torsion || d.flywheel || d.clutch || d.snap_fit || d.flexure || d.press || d.pathsynth || d.sixbar || d.coupling || d.disc_spring || d.extension || d.spline || d.whitworth || d.dwell) { renderCard(d); if (d.spec) setKnobs(d); }
   }
 
   function showPreview(d) {
@@ -400,7 +403,7 @@ Everything is computed on this computer, with a local AI.</div>
     $("verdict").className = "verdict " + (d.status === "ok" ? "ok" : "bad");
     $("verdict").textContent = (d.status === "ok" ? "✓ " : "✗ ") + d.message;
     $("verdict").title = d.message;          // full text on hover
-    if (d.lengths || d.gear || d.spring || d.cam || d.shaft || d.reducer || d.reducer2 || d.slider || d.straight || d.geneva || d.clamp || d.yoke || d.lever || d.ratchet || d.screw || d.rack || d.drive || d.planetary || d.helical || d.worm || d.bevel || d.bolted || d.welded || d.press_fit || d.torsion || d.flywheel || d.clutch || d.snap_fit || d.flexure || d.press || d.pathsynth || d.sixbar || d.coupling || d.disc_spring || d.extension || d.spline || d.whitworth || d.dwell) renderCard(d);
+    if (d.parts || d.lengths || d.gear || d.spring || d.cam || d.shaft || d.reducer || d.reducer2 || d.slider || d.straight || d.geneva || d.clamp || d.yoke || d.lever || d.ratchet || d.screw || d.rack || d.drive || d.planetary || d.helical || d.worm || d.bevel || d.bolted || d.welded || d.press_fit || d.torsion || d.flywheel || d.clutch || d.snap_fit || d.flexure || d.press || d.pathsynth || d.sixbar || d.coupling || d.disc_spring || d.extension || d.spline || d.whitworth || d.dwell) renderCard(d);
   }
 
   // ------------------------------------------------------------ result card
@@ -1148,6 +1151,16 @@ Everything is computed on this computer, with a local AI.</div>
       </div>`;
   }
 
+  function renderPartsCard(d) {              // drive train / comparison: the parts, each can be opened in the sliders
+    const size = (p) => p.size_mm ? p.size_mm.map((x) => f(x, 0)).join(" × ") + " mm" : "";
+    simpleCard(d.mechanism_type === "system" ? "Drive train" : "Comparison", d.parts.map((p, i) =>
+      [`${d.mechanism_type === "system" ? i + 1 + ". " : ""}${p.title}`,
+       `${p.status === "ok" ? "✓" : "✗"} ${d.mechanism_type === "system"
+          ? f(p.torque_in, 1) + " N·m" + (p.rpm_in ? ", " + f(p.rpm_in, 0) + " rpm" : "") : size(p)}
+        <button class="ghost open-part" data-i="${i}">Open</button>`]), d);
+    document.querySelectorAll(".open-part").forEach((b) => b.addEventListener("click", () => setKnobs(d.parts[+b.dataset.i])));
+  }
+
   function simpleCard(title, rows, d) {      // table + checks, the common layout
     $("result").innerHTML = `
       <div class="grid">
@@ -1328,6 +1341,7 @@ Everything is computed on this computer, with a local AI.</div>
   }
 
   function renderCard(d) {
+    if (d.parts) return renderPartsCard(d);
     if (d.mechanism_type === "dwell") return renderDwellCard(d);
     if (d.mechanism_type === "whitworth") return renderWhitworthCard(d);
     if (d.mechanism_type === "spline") return renderSplineCard(d);

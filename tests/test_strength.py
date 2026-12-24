@@ -181,7 +181,7 @@ def _spec(load=None, mat=None):
 
 
 def test_pipeline_sizes_section_when_load_given(monkeypatch):
-    monkeypatch.setattr(pipeline, "extract_spec", lambda t: _spec(50, "PETG"))
+    monkeypatch.setattr(pipeline, "extract_spec", lambda t, kind=None: _spec(50, "PETG"))
     r = pipeline.design_from_text("x")
     assert r["status"] == "ok"
     assert r["fusion"]["section_mm"] != strength.DEFAULT_SECTION
@@ -190,7 +190,7 @@ def test_pipeline_sizes_section_when_load_given(monkeypatch):
 
 
 def test_pipeline_does_not_invent_load(monkeypatch):
-    monkeypatch.setattr(pipeline, "extract_spec", lambda t: _spec())
+    monkeypatch.setattr(pipeline, "extract_spec", lambda t, kind=None: _spec())
     r = pipeline.design_from_text("x")
     assert r["status"] == "ok"
     assert "strength" not in r
@@ -201,13 +201,13 @@ def test_pipeline_does_not_invent_load(monkeypatch):
 
 
 def test_pipeline_assumes_pla_and_says_so(monkeypatch):
-    monkeypatch.setattr(pipeline, "extract_spec", lambda t: _spec(50, None))
+    monkeypatch.setattr(pipeline, "extract_spec", lambda t, kind=None: _spec(50, None))
     r = pipeline.design_from_text("x")
     assert "PLA" in r["message"]
 
 
 def test_pipeline_impossible_load_fails(monkeypatch):
-    monkeypatch.setattr(pipeline, "extract_spec", lambda t: _spec(1e6, "PLA"))
+    monkeypatch.setattr(pipeline, "extract_spec", lambda t, kind=None: _spec(1e6, "PLA"))
     r = pipeline.design_from_text("x")
     assert r["status"] == "failed"
     assert "section carries" in r["message"]

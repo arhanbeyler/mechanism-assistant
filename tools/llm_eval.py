@@ -12,8 +12,8 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from llm_extract import extract_spec  # noqa: E402
-from pipeline import force_backstop, input_turn_backstop, output_torque_backstop  # noqa: E402
+import llm_extract  # noqa: E402
+from pipeline import spec_from_text, unused_numbers  # noqa: E402
 
 # (sentence, expected fields)
 CASES = [
@@ -204,6 +204,22 @@ CASES = [
 ]
 
 
+# What the whole request is: (sentence, kinds in any order, alternatives?, numbers no module has a field for)
+REQUESTS = [
+    ("2 kW 1450 devir motor, 1:4 redüktör ve çıkışına flanşlı kaplin", {"reducer", "coupling"}, False, []),
+    ("0.75 kW 1400 devir motor var, konveyör tamburu 60 devir dönsün, redüktör + zincir kullan",
+     {"reducer", "chain_drive"}, False, []),
+    ("design a 1:4 gearbox and couple its output shaft to a drum with a flange coupling, 2 kW 1450 rpm",
+     {"reducer", "coupling"}, False, []),
+    ("which is better for 50 N·m at 1:3, a chain or a helical gear pair? 300 rpm", {"chain_drive", "helical_gear"}, True, []),
+    ("1.5 kW 1400 devirden 560 devire inmek için zincir mi V kayışı mı daha iyi?", {"chain_drive", "belt_drive"}, True, []),
+    ("1:3 dişli çifti 2 N·m, ama en fazla 60 mm genişliğinde bir yere sığsın", {"spur_gear"}, False, ["60 mm"]),
+    ("30 mm crank, 60° swing, it must weigh less than 200 g", {"fourbar"}, False, ["200 g"]),
+    ("1:4 gearbox, 2 kW 1450 rpm, it must run 20000 hours", {"reducer"}, False, ["20000 hours"]),
+    ("3 kg kapak 90 derece açılsın, menteşeden ucuna 400 mm, burulma yayı", {"torsion_spring"}, False, []),
+]
+
+
 # K1 edits: (current design, message, expected) with expected = spec fields after the edit,
 # "ask" (no amount given: the engine must ask) or "new" (a new request, not an edit)
 FB = {"mechanism_type": "crank_rocker", "crank_length_mm": 30, "output_swing_deg": 60, "input_swing_deg": None,
@@ -262,15 +278,26 @@ def main():
     fails = 0
     for text, want in CASES:
         t0 = time.time()
-        spec, _ = force_backstop(text, input_turn_backstop(text, extract_spec(text))[0])
-        spec, _ = output_torque_backstop(text, spec)
+        spec, _ = spec_from_text(text)
         bad = {k: (spec.get(k), v) for k, v in want.items()
                if not (spec.get(k) == v or (isinstance(v, (int, float)) and isinstance(spec.get(k), (int, float))
                                              and abs(spec.get(k) - v) < 1e-6))}
+        unused = unused_numbers(text, spec)                  # every number of these sentences has a field
+        if unused:
+            bad["unused"] = unused
         fails += bool(bad)
-        print(f"{'OK  ' if not bad else 'FAIL'} ({time.time() - t0:.1f} s) {text}" + (f"\n      {bad}" if bad else ""))
+        print(f"{'OK  ' if not bad else 'FAIL'} ({time.time() - t0:.1f} s) {text}" + (f"\n      {bad}" if bad else ""), flush=True)
+    for text, kinds, compare, unused in REQUESTS:
+        t0 = time.time()
+        r = llm_extract.route(text)
+        got = {r["kind"], *r["also"]}
+        specs = [spec_from_text(text, k)[0] for k in got] + ([llm_extract.extract_system(text)] if len(got) > 1 else [])
+        bad = {k: v for k, v in {"kinds": (got, kinds), "compare": (r["compare"], compare),
+                                 "unused": (unused_numbers(text, *specs), unused)}.items() if v[0] != v[1]}
+        fails += bool(bad)
+        print(f"{'OK  ' if not bad else 'FAIL'} ({time.time() - t0:.1f} s) [request] {text}" + (f"\n      {bad}" if bad else ""), flush=True)
     edit_fails = run_edits()
-    total = len(CASES) + len(EDIT_CASES)
+    total = len(CASES) + len(REQUESTS) + len(EDIT_CASES)
     print(f"\n{total - fails - edit_fails}/{total} correct")
     return fails + edit_fails
 

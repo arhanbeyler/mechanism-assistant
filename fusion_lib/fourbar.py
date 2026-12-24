@@ -9,6 +9,8 @@ joints. The ground link is grounded. The links are stacked in z layers so that t
 
 import math
 
+import importlib
+
 import adsk.core
 import adsk.fusion
 
@@ -194,7 +196,7 @@ def _appearance(design, name):
 def paint(design):
     """Colours the drawn components (visual only: a problem here must not break the drawing)."""
     try:
-        for occ in design.rootComponent.occurrences:
+        for occ in design.rootComponent.allOccurrences:
             name = occ.component.name
             key = name if name in APPEARANCES else name.split(" ")[0]    # "Spring 3 (...)", "Pinion 1", "Gear 4"
             if key in APPEARANCES:
@@ -210,6 +212,49 @@ def paint(design):
                     body.appearance = _appearance(design, APPEARANCES["Shaft"])
     except Exception:
         pass
+
+
+# mech["type"] -> module of fusion_lib that draws it (the four-bar itself is drawn below)
+BUILDERS = {"spur_gear": "gear",             # C9: gear pair
+            "spring": "spring",              # C10: compression spring (+ compression animation frames)
+            "cam": "cam",                    # C11a: cam + follower
+            "shaft": "shaft",                # C11b: two-bearing shaft
+            "reducer": "reducer",            # E1: single-stage reducer (system)
+            "slider_crank": "slider_crank",  # F1: slider-crank (piston)
+            "reducer2": "reducer2",          # E2: two-stage reducer
+            "straight_line": "straight_line",  # F2: Hoeckens straight-line linkage
+            "geneva": "geneva",                # F3: Geneva (wheel driven from a table by the add-in)
+            "toggle_clamp": "toggle_clamp",    # F5: toggle clamp
+            "scotch_yoke": "slotted", "quick_return": "slotted",   # F4: slot mechanisms
+            "ratchet": "ratchet",              # F6: ratchet and pawl
+            "power_screw": "power_screw",      # G5: power screw
+            "rack_pinion": "rack_pinion",      # G4: rack and pinion
+            "chain_drive": "flex_drive", "belt_drive": "flex_drive",   # G3: chain / V-belt
+            "planetary": "planetary",          # G2: planetary gear set
+            "helical_gear": "helical",         # G1a: helical gear pair
+            "worm_gear": "worm",               # G1b: worm gear set
+            "bevel_gear": "bevel",             # G1c: bevel gear pair
+            "bolted_joint": "bolted",          # H1: bolted joint
+            "welded_joint": "welded",          # H2: welded bracket
+            "press_fit": "press_fit",          # H3: press fit
+            "torsion_spring": "torsion_spring",   # H4: torsion spring
+            "flywheel": "flywheel", "clutch": "clutch",   # H5: flywheel, disc clutch
+            "snap_fit": "snap_fit",            # I1: printed snap-fit
+            "flexure": "flexure",              # I2: living hinge
+            "press": "press",                  # E4: crank press (slider-crank + flywheel)
+            "six_bar": "sixbar",               # F4b: Watt II six-bar
+            "coupling": "coupling",            # H5b: flange coupling
+            "disc_spring": "disc_spring",      # H4b: disc spring stack
+            "extension_spring": "extension_spring",   # H4c: extension spring
+            "spline": "spline",                # H3b: splined shaft
+            "whitworth": "whitworth",          # F4c: Whitworth quick return
+            "dwell": "dwell",                  # F4d: dwell six-bar
+            "clearance_coupon": "coupon",      # B8c: print-in-place clearance coupon
+            "system": "system"}                # drive train: several of the above side by side
+
+
+def builder(kind):
+    return importlib.import_module(f"fusion_lib.{BUILDERS[kind]}")
 
 
 def build(mech, reuse=True):
@@ -229,48 +274,12 @@ def build(mech, reuse=True):
     root = design.rootComponent
     springs_ = ("spring", "extension_spring", "torsion_spring", "disc_spring", "snap_fit", "flexure", "spline")
     for key, owners in (("cam_table", ("cam",)), ("cam_slide_sign", ("cam",)), ("spring_frames", springs_),
-                        ("geneva_table", ("geneva",)), ("geneva_signs", ("geneva",))):
+                        ("geneva_table", ("geneva",)), ("geneva_signs", ("geneva",)), ("train_factors", ())):
         old = design.attributes.itemByName(MARK_GROUP, key)
         if old and mech.get("type") not in owners:
             old.deleteMe()                    # no animation data of the previous design may remain
-    other = {"spur_gear": "gear",             # C9: gear pair
-             "spring": "spring",              # C10: compression spring (+ compression animation frames)
-             "cam": "cam",                    # C11a: cam + follower
-             "shaft": "shaft",                # C11b: two-bearing shaft
-             "reducer": "reducer",            # E1: single-stage reducer (system)
-             "slider_crank": "slider_crank",  # F1: slider-crank (piston)
-             "reducer2": "reducer2",          # E2: two-stage reducer
-             "straight_line": "straight_line",  # F2: Hoeckens straight-line linkage
-             "geneva": "geneva",                # F3: Geneva (wheel driven from a table by the add-in)
-             "toggle_clamp": "toggle_clamp",    # F5: toggle clamp
-             "scotch_yoke": "slotted", "quick_return": "slotted",   # F4: slot mechanisms
-             "ratchet": "ratchet",              # F6: ratchet and pawl
-             "power_screw": "power_screw",      # G5: power screw
-             "rack_pinion": "rack_pinion",      # G4: rack and pinion
-             "chain_drive": "flex_drive", "belt_drive": "flex_drive",   # G3: chain / V-belt
-             "planetary": "planetary",          # G2: planetary gear set
-             "helical_gear": "helical",         # G1a: helical gear pair
-             "worm_gear": "worm",               # G1b: worm gear set
-             "bevel_gear": "bevel",             # G1c: bevel gear pair
-             "bolted_joint": "bolted",          # H1: bolted joint
-             "welded_joint": "welded",          # H2: welded bracket
-             "press_fit": "press_fit",          # H3: press fit
-             "torsion_spring": "torsion_spring",   # H4: torsion spring
-             "flywheel": "flywheel", "clutch": "clutch",   # H5: flywheel, disc clutch
-             "snap_fit": "snap_fit",            # I1: printed snap-fit
-             "flexure": "flexure",              # I2: living hinge
-             "press": "press",                  # E4: crank press (slider-crank + flywheel)
-             "six_bar": "sixbar",               # F4b: Watt II six-bar
-             "coupling": "coupling",            # H5b: flange coupling
-             "disc_spring": "disc_spring",      # H4b: disc spring stack
-             "extension_spring": "extension_spring",   # H4c: extension spring
-             "spline": "spline",                # H3b: splined shaft
-             "whitworth": "whitworth",          # F4c: Whitworth quick return
-             "dwell": "dwell",                  # F4d: dwell six-bar
-             "clearance_coupon": "coupon"}.get(mech.get("type"))   # B8c: print-in-place clearance coupon
-    if other:
-        import importlib
-        importlib.import_module(f"fusion_lib.{other}").build(mech, root, design)
+    if mech.get("type") in BUILDERS:
+        builder(mech["type"]).build(mech, root, design)
         paint(design)
         app.activeViewport.fit()
         return design

@@ -65,7 +65,7 @@ def _spec(**kw):
 
 
 def test_pipeline_rocker_rocker(monkeypatch):
-    monkeypatch.setattr(pipeline, "extract_spec", lambda t: _spec(max_load_N=20, material="PETG"))
+    monkeypatch.setattr(pipeline, "extract_spec", lambda t, kind=None: _spec(max_load_N=20, material="PETG"))
     r = pipeline.design_from_text("x")
     assert r["status"] == "ok"
     assert r["mechanism_type"] == "rocker_rocker"
@@ -75,7 +75,7 @@ def test_pipeline_rocker_rocker(monkeypatch):
 
 
 def test_pipeline_rocker_rocker_asks_for_input_angle(monkeypatch):
-    monkeypatch.setattr(pipeline, "extract_spec", lambda t: _spec(input_swing_deg=None))
+    monkeypatch.setattr(pipeline, "extract_spec", lambda t, kind=None: _spec(input_swing_deg=None))
     r = pipeline.design_from_text("x")
     assert r["status"] == "missing"
     assert "input arm turning angle" in r["message"]

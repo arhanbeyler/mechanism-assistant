@@ -10,7 +10,7 @@ import pipeline  # noqa: E402
 def _fake(monkeypatch, **spec):
     base = {"mechanism_type": "unknown", "material": None, "quick_return": False}
     base.update(spec)
-    monkeypatch.setattr(pipeline, "extract_spec", lambda t: base)
+    monkeypatch.setattr(pipeline, "extract_spec", lambda t, kind=None: base)
 
 
 def test_gear_pipeline_ok(monkeypatch):

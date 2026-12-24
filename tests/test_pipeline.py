@@ -22,7 +22,7 @@ def spec(crank=None, swing=None, quick=False, Q=None):
 def fake_llm(monkeypatch):
     """Makes pipeline.extract_spec return the given fake reply."""
     def use(s):
-        monkeypatch.setattr(pipeline, "extract_spec", lambda text: s)
+        monkeypatch.setattr(pipeline, "extract_spec", lambda text, kind=None: s)
     return use
 
 
