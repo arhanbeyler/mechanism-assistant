@@ -153,7 +153,7 @@ def handle(msg):
     reply = {"jsonrpc": "2.0", "id": msg["id"]}
     if method == "initialize":
         return dict(reply, result={"protocolVersion": params.get("protocolVersion", "2025-06-18"), "capabilities": {"tools": {}},
-                                   "serverInfo": {"name": "mechanism-assistant", "version": "1.1.0"},
+                                   "serverInfo": {"name": "mechanism-assistant", "version": "1.1.1"},
                                    "instructions": INSTRUCTIONS})
     if method == "ping":
         return dict(reply, result={})
