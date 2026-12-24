@@ -29,9 +29,9 @@
   .msg.ai.bad { border-left: 3px solid var(--bad); }
   .msg.ai.info { border-left: 3px solid var(--warn); }
   .status { color: var(--muted); font-style: italic; padding: 0 12px 4px; min-height: 18px; }
-  .examples { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 12px 6px; }
+  .examples { display: flex; flex: none; gap: 6px; overflow-x: auto; padding: 0 12px 6px; }   /* one row: the chat keeps its height */
   .chip { border: 1px solid var(--line); background: transparent; color: var(--muted);
-    border-radius: 12px; padding: 2px 10px; cursor: pointer; font: inherit; font-size: 12px; }
+    border-radius: 12px; padding: 2px 10px; cursor: pointer; font: inherit; font-size: 12px; flex: none; }
   .chip:hover { color: var(--text); border-color: var(--accent); }
   .input { display: flex; gap: 8px; padding: 8px; border-top: 1px solid var(--line); }
   textarea { flex: 1; resize: none; height: 38px; background: var(--bg); color: var(--text);

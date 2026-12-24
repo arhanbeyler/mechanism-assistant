@@ -522,6 +522,7 @@ def show_palette():
             except Exception:
                 pal.setPosition(200, 400)
     pal.isVisible = True
+    pal.setSize(pal.width + 1, pal.height)     # a palette shown again can come up blank until it is resized
 
 
 # ---------------------------------------------------------------- bridge (development)
