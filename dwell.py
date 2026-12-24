@@ -19,6 +19,7 @@ import pathsynth
 
 N = 360
 MU_MIN = 35.0
+MU_AIM = MU_MIN + 1.5   # the search aims a little inside the limit that is checked
 DEPART = 1.0          # P leaves the circle by at least a crank length outside the dwell
 
 
@@ -48,20 +49,20 @@ def kasa(points):
     return cx, cy, R, dev
 
 
-def _stage1(x, dwell_deg):
-    """x = (b, c, d, p, th0) with a = 1. Returns (frames, window indices, circle) or None."""
+def _stage1(x, dwell_deg, n=N):
+    """x = (b, c, d, p, th0) with a = 1, n points per crank turn. Returns (frames, window indices, circle) or None."""
     b, c, d, p, th0 = x
-    cv = pathsynth.curve((0.0, 0.0, d, 0.0, 1.0, b, c, p), N)
+    cv = pathsynth.curve((0.0, 0.0, d, 0.0, 1.0, b, c, p), n)
     if cv is None:
         return None
     pts, frames = cv
-    k0 = int(round(th0 % 360))
-    idx = [(k0 + k) % N for k in range(int(round(dwell_deg)) + 1)]
+    k0 = int(round((th0 % 360) * n / 360))
+    idx = [(k0 + k) % n for k in range(int(round(dwell_deg * n / 360)) + 1)]
     circ = kasa([pts[i] for i in idx])
     return (pts, frames, idx, circ) if circ else None
 
 
-def objective(x, dwell_deg):
+def objective(x, dwell_deg, n=N):
     b, c, d, p, th0 = x
     if min(b, c, d) < 1.2 or max(b, c, d, abs(p)) > 8:
         return 1e3
@@ -69,11 +70,11 @@ def objective(x, dwell_deg):
     pen = 0.0
     if L[0] != 1.0 or L[0] + L[3] > L[1] + L[2]:
         pen += 10 + 100 * (L[0] + L[3] - L[1] - L[2]) ** 2
-    s = _stage1(x, dwell_deg)
+    s = _stage1(x, dwell_deg, n)
     if s is None:
         return 1e2 + pen
     pts, frames, idx, (cx, cy, R, dev) = s
-    mu_bad = sum(max(0.0, MU_MIN - f["mu"]) + max(0.0, f["mu"] - (180 - MU_MIN)) for f in frames) / N
+    mu_bad = sum(max(0.0, MU_AIM - f["mu"]) + max(0.0, f["mu"] - (180 - MU_AIM)) for f in frames) / n
     size = max(max(q[0] for q in pts) - min(q[0] for q in pts), max(q[1] for q in pts) - min(q[1] for q in pts))
     # not the trivial arcs: P at A (the crank circle) or at B (the rocker's arc), a centre on a pivot
     if min(abs(p), abs(p - b)) < 0.5:
@@ -87,17 +88,19 @@ def objective(x, dwell_deg):
     return (dev / size) ** 2 * 1e4 + pen + 0.01 * mu_bad ** 2 + (0.0 if R < 3 * size else (R / size - 3) ** 2)
 
 
-def stage1(dwell_deg, starts=30, seed=3):
+def stage1(dwell_deg, starts=30, seed=3, refine=5):
+    """The best few (x, value), best first: every start is searched on a coarse curve (N / 4 points), only the best at
+    the full resolution. Several, because the best arc may still miss the output's swing or transmission angle."""
     rnd = random.Random(seed)
-    best = (None, math.inf)
-    f = lambda x: objective(x, dwell_deg)
+    coarse = []
+    f = lambda x: objective(x, dwell_deg, N // 4)
     for _ in range(starts):
         x0 = [rnd.uniform(2, 4), rnd.uniform(2, 4), rnd.uniform(2.5, 4.5), rnd.uniform(1, 5), rnd.uniform(0, 360)]
-        x, v = pathsynth.nelder_mead(f, x0, [0.3, 0.3, 0.3, 0.5, 20.0], iters=400)
-        x, v = pathsynth.nelder_mead(f, x, [0.05, 0.05, 0.05, 0.1, 3.0], iters=300)
-        if v < best[1]:
-            best = (x, v)
-    return best
+        x, _v = pathsynth.nelder_mead(f, x0, [0.3, 0.3, 0.3, 0.5, 20.0], iters=400)
+        coarse.append(pathsynth.nelder_mead(f, x, [0.05, 0.05, 0.05, 0.1, 3.0], iters=300))
+    coarse.sort(key=lambda r: r[1])
+    return sorted((pathsynth.nelder_mead(lambda x: objective(x, dwell_deg), x, [0.05, 0.05, 0.05, 0.1, 3.0], iters=200)
+                   for x, _v in coarse[:refine]), key=lambda r: r[1])
 
 
 def _circ(p0, r0, p1, r1, prev):
@@ -112,10 +115,11 @@ def _circ(p0, r0, p1, r1, prev):
     return min(sols, key=lambda s: math.dist(s, prev))
 
 
-def simulate(m):
-    """Whole six-bar: frames with P, D, the output angle and both transmission angles; None if it locks."""
+def simulate(m, stage=None):
+    """Whole six-bar: frames with P, D, the output angle and both transmission angles; None if it locks.
+    stage: the four-bar's (points, frames) when already known."""
     x = (0.0, 0.0, m["d"], 0.0, m["a"], m["b"], m["c"], m["p"])
-    pts, frames = pathsynth.curve(x, N)
+    pts, frames = stage or pathsynth.curve(x, N)
     O6, c6, r5 = m["O6"], m["c6"], m["r5"]
     prev = m["D0"]
     out = []
@@ -148,24 +152,36 @@ def measure(fr, dwell_deg):
 
 
 def design(a, dwell_deg, swing_deg):
-    """Dwell six-bar with crank a (mm), a dwell over dwell_deg of the crank and an output swing swing_deg."""
-    x, v = stage1(dwell_deg)
+    """Dwell six-bar with crank a (mm), a dwell over dwell_deg of the crank and an output swing swing_deg: the first
+    of stage1's linkages whose output passes, else the best one found."""
+    best = None
+    for x, _ in stage1(dwell_deg):
+        cand = _stage2(x, a, dwell_deg, swing_deg)
+        if cand and (best is None or cand[0] > best[0]):
+            best = cand
+        if best and best[1]["ok"]:
+            break
+    return (best[1], best[2]) if best else (None, None)
+
+
+def _stage2(x, a, dwell_deg, swing_deg):
+    """Output rocker for the four-bar x: (key, mechanism, frames) of the best pivot and length, or None."""
     s = _stage1(x, dwell_deg)
     if s is None:
-        return None, None
+        return None
     b, c, d, p, th0 = x
     pts, frames, idx, (cx, cy, R, dev) = s
     k = a                                                 # scale: a = 1 in the search
     m = {"a": a, "b": b * k, "c": c * k, "d": d * k, "p": p * k, "k0": idx[0], "r5": R * k,
          "Dc": (cx * k, cy * k), "arc_dev": dev * k}
-    ptsk = [(q[0] * k, q[1] * k) for q in pts]
+    stage = pathsynth.curve((0.0, 0.0, m["d"], 0.0, a, m["b"], m["c"], m["p"]), N)
     best = None
     for c6f in (0.3, 0.4, 0.5, 0.6, 0.8, 1.0, 1.3, 1.6, 2.0, 2.5, 3.0):
         c6 = c6f * m["r5"]
         for ang in range(0, 360, 5):
             O6 = (m["Dc"][0] + c6 * math.cos(math.radians(ang)), m["Dc"][1] + c6 * math.sin(math.radians(ang)))
             mm = dict(m, O6=O6, c6=c6, D0=m["Dc"])
-            fr = simulate(mm)
+            fr = simulate(mm, stage)
             if not fr:
                 continue
             me = measure(fr, dwell_deg)
@@ -173,6 +189,4 @@ def design(a, dwell_deg, swing_deg):
             key = (abs(me["swing"] - swing_deg) <= 2.0 and mus >= MU_MIN, -abs(me["swing"] - swing_deg), mus)
             if best is None or key > best[0]:
                 best = (key, dict(mm, measured=me, ok=key[0] and me["dwell_motion"] <= 1.0), fr)
-    if best is None:
-        return None, None
-    return best[1], best[2]
+    return best
