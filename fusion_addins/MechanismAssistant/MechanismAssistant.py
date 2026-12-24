@@ -224,7 +224,9 @@ def start_design(text=None, params=None):
 
 
 def finish_design(result, fourbar):
-    if result.get("spec"):
+    if result.get("parts"):
+        session["spec"] = None                 # a drive train / comparison: the next sentence must not edit what was before
+    elif result.get("spec"):
         session["spec"] = result["spec"]
     if result.get("status") == "ok":
         try:
